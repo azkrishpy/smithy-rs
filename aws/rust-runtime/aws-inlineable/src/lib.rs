@@ -81,6 +81,10 @@ mod serialization_settings;
 #[allow(dead_code)]
 pub mod s3_expires_interceptor;
 
+/// Adds `Expect: 100-continue` to large or unknown-length request bodies.
+#[allow(dead_code)]
+pub mod expect_continue;
+
 // just so docs work
 #[allow(dead_code)]
 /// allow docs to work

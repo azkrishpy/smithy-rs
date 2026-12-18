@@ -29,6 +29,7 @@ import software.amazon.smithy.rustsdk.customize.onlyApplyToNamespace
 import software.amazon.smithy.rustsdk.customize.rds.RdsDecorator
 import software.amazon.smithy.rustsdk.customize.route53.Route53Decorator
 import software.amazon.smithy.rustsdk.customize.s3.S3Decorator
+import software.amazon.smithy.rustsdk.customize.s3.S3ExpectContinueDecorator
 import software.amazon.smithy.rustsdk.customize.s3.S3ExpiresDecorator
 import software.amazon.smithy.rustsdk.customize.s3.S3ExpressDecorator
 import software.amazon.smithy.rustsdk.customize.s3.S3ExtendedRequestIdDecorator
@@ -75,6 +76,7 @@ val DECORATORS: List<ClientCodegenDecorator> =
             TokenProvidersDecorator(),
             ServiceEnvConfigDecorator(),
             HttpRequestCompressionDecorator(),
+            ExpectContinueDecorator(),
             DisablePayloadSigningDecorator(),
             AwsDisableStalledStreamProtection(),
             DefaultReadTimeoutDecorator(),
@@ -112,6 +114,7 @@ val DECORATORS: List<ClientCodegenDecorator> =
             S3ExtendedRequestIdDecorator(),
             IsTruncatedPaginatorDecorator(),
             S3ExpiresDecorator(),
+            S3ExpectContinueDecorator(),
             // TODO(https://github.com/smithy-lang/smithy-rs/issues/4382): Apply this decorator based on
             //  a dedicated Smithy trait once available.
             AwsChunkedContentEncodingDecorator(),
