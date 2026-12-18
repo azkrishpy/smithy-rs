@@ -1353,6 +1353,10 @@ mod loader {
             let conf = base_conf().disable_expect_continue(true).load().await;
             assert_eq!(Some(true), conf.disable_expect_continue());
 
+            let env = Env::from_slice(&[("AWS_DISABLE_EXPECT_CONTINUE", "true")]);
+            let conf = base_conf().env(env).load().await;
+            assert_eq!(Some(true), conf.disable_expect_continue());
+
             let conf = base_conf().load().await;
             assert_eq!(None, conf.disable_expect_continue());
         }

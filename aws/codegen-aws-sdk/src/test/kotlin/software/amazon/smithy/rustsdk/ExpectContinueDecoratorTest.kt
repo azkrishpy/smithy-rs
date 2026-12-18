@@ -5,6 +5,7 @@
 
 package software.amazon.smithy.rustsdk
 
+import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 import software.amazon.smithy.model.Model
 import software.amazon.smithy.model.shapes.OperationShape
@@ -13,6 +14,7 @@ import software.amazon.smithy.model.shapes.ShapeId
 import software.amazon.smithy.model.transform.ModelTransformer
 import software.amazon.smithy.rust.codegen.client.smithy.ClientRustSettings
 import software.amazon.smithy.rust.codegen.client.smithy.customize.ClientCodegenDecorator
+import software.amazon.smithy.rust.codegen.client.testutil.testClientCodegenContext
 import software.amazon.smithy.rust.codegen.core.rustlang.CargoDependency
 import software.amazon.smithy.rust.codegen.core.rustlang.rustTemplate
 import software.amazon.smithy.rust.codegen.core.smithy.RuntimeType
@@ -103,6 +105,21 @@ class ExpectContinueDecoratorTest {
                     }
                 }
         }
+
+    @Test
+    fun configAndSdkConfigWiringAreAddedOnlyToServicesWithATaggedOperation() {
+        val tagged =
+            ModelTransformer.create().mapShapes(model) { shape ->
+                shape.letIf(shape.id == ShapeId.from("test#Upload")) {
+                    (it as OperationShape).toBuilder().addTrait(ExpectContinueCandidateTrait()).build()
+                }
+            }
+        for ((candidate, expected) in listOf(model to 0, tagged to 1)) {
+            val context = testClientCodegenContext(candidate)
+            assertEquals(expected, ExpectContinueDecorator().configCustomizations(context, emptyList()).size)
+            assertEquals(expected, ExpectContinueDecorator().extraSections(context).size)
+        }
+    }
 
     @Test
     fun expectContinueIsSentOnlyOnTaggedOperationsAboveTheThreshold() {

@@ -128,9 +128,9 @@ impl Intercept for ExpectContinueInterceptor {
         _runtime_components: &RuntimeComponents,
         cfg: &mut ConfigBag,
     ) -> Result<(), BoxError> {
+        // After a 417 the retry carries no header, so `sent` also stops a second retry.
         let sent = cfg.load::<SentExpectContinue>().is_some_and(|sent| sent.0);
-        let first_failure = cfg.load::<ExpectationFailed>().is_none();
-        if sent && first_failure && context.response().status().as_u16() == 417 {
+        if sent && context.response().status().as_u16() == 417 {
             tracing::debug!("server answered `417 Expectation Failed`; retrying without `Expect`");
             cfg.interceptor_state().store_put(ExpectationFailed);
             context
@@ -358,7 +358,7 @@ mod tests {
         let mut cfg = ConfigBag::base();
         assert_eq!(
             attempt(&mut cfg, 2 * MIB, 417),
-            (sent.clone(), retry),
+            (sent.clone(), retry.clone()),
             "first 417"
         );
         assert_eq!(
@@ -373,6 +373,24 @@ mod tests {
             (None, RetryAction::NoActionIndicated),
             "417 to a request without the header"
         );
+
+        let mut cfg = ConfigBag::base();
+        let caller_set = || {
+            let mut request = HttpRequest::new(sized(10));
+            request.headers_mut().insert(EXPECT, CONTINUE);
+            request
+        };
+        assert_eq!(
+            attempt_with(&mut cfg, caller_set(), 417),
+            (sent.clone(), retry),
+            "417 to a request that carried the header from the caller"
+        );
+        assert_eq!(
+            attempt_with(&mut cfg, caller_set(), 417),
+            (None, RetryAction::NoActionIndicated),
+            "the retry removes the caller's header"
+        );
+
         let mut other_expectation = HttpRequest::new(sized(2 * MIB));
         other_expectation
             .headers_mut()
