@@ -97,7 +97,14 @@ impl Intercept for ExpectContinueInterceptor {
             let threshold = cfg
                 .load::<ExpectContinueThresholdBytes>()
                 .map_or(DEFAULT_THRESHOLD_BYTES, |threshold| threshold.0);
-            let wanted = match request.body().content_length() {
+            // A stream may have no exact size of its own while the caller set its length.
+            let length = request.body().content_length().or_else(|| {
+                request
+                    .headers()
+                    .get("content-length")
+                    .and_then(|length| length.parse().ok())
+            });
+            let wanted = match length {
                 Some(length) => length > 0 && length >= threshold,
                 None => true,
             };
@@ -107,7 +114,10 @@ impl Intercept for ExpectContinueInterceptor {
                 request.headers_mut().insert(EXPECT, CONTINUE);
             }
         }
-        let sent = request.headers().contains_key(EXPECT);
+        let sent = request
+            .headers()
+            .get(EXPECT)
+            .is_some_and(|value| value.eq_ignore_ascii_case(CONTINUE));
         cfg.interceptor_state().store_put(SentExpectContinue(sent));
         Ok(())
     }
@@ -201,6 +211,14 @@ mod tests {
         if let Some(existing) = existing {
             request.headers_mut().insert(EXPECT, existing.to_owned());
         }
+        expect_after_request(request, configure)
+    }
+
+    /// The header the interceptor leaves on `request`, under `configure`.
+    fn expect_after_request(
+        request: HttpRequest,
+        configure: impl FnOnce(&mut ConfigBag),
+    ) -> Option<String> {
         let mut cfg = ConfigBag::base();
         configure(&mut cfg);
         let runtime_components = RuntimeComponentsBuilder::for_tests().build().unwrap();
@@ -246,6 +264,17 @@ mod tests {
             ("custom threshold met", sized(10), Some(10), sent.clone()),
             ("custom threshold unmet", sized(9), Some(10), None),
         ];
+        for (name, length, expected) in [
+            ("stream with length below default", MIB - 1, None),
+            ("stream with length at default", MIB, sent.clone()),
+            ("stream with zero length", 0, None),
+        ] {
+            let mut request = HttpRequest::new(unknown_length());
+            request
+                .headers_mut()
+                .insert("content-length", length.to_string());
+            assert_eq!(expect_after_request(request, |_| {}), expected, "{name}");
+        }
         for (name, body, custom, expected) in cases {
             let actual = expect_after(body, None, |cfg| {
                 if let Some(bytes) = custom {
@@ -280,13 +309,21 @@ mod tests {
     /// Runs one attempt: transmit a `size`-byte request, receive `status`, classify it.
     /// Returns the `Expect` header that was sent and the retry verdict.
     fn attempt(cfg: &mut ConfigBag, size: usize, status: u16) -> (Option<String>, RetryAction) {
+        attempt_with(cfg, HttpRequest::new(sized(size)), status)
+    }
+
+    fn attempt_with(
+        cfg: &mut ConfigBag,
+        request: HttpRequest,
+        status: u16,
+    ) -> (Option<String>, RetryAction) {
         use aws_smithy_runtime_api::client::orchestrator::HttpResponse;
         let runtime_components = RuntimeComponentsBuilder::for_tests().build().unwrap();
         let interceptor = ExpectContinueInterceptor::new();
         let mut ctx = InterceptorContext::new(Input::doesnt_matter());
         ctx.enter_serialization_phase();
         let _ = ctx.take_input();
-        ctx.set_request(HttpRequest::new(sized(size)));
+        ctx.set_request(request);
         ctx.enter_before_transmit_phase();
         interceptor
             .modify_before_transmit(&mut (&mut ctx).into(), &runtime_components, cfg)
@@ -335,6 +372,18 @@ mod tests {
             attempt(&mut cfg, 10, 417),
             (None, RetryAction::NoActionIndicated),
             "417 to a request without the header"
+        );
+        let mut other_expectation = HttpRequest::new(sized(2 * MIB));
+        other_expectation
+            .headers_mut()
+            .insert(EXPECT, "something-else");
+        assert_eq!(
+            attempt_with(&mut ConfigBag::base(), other_expectation, 417),
+            (
+                Some("something-else".to_owned()),
+                RetryAction::NoActionIndicated
+            ),
+            "417 to a request with another expectation"
         );
         let mut cfg = ConfigBag::base();
         assert_eq!(
