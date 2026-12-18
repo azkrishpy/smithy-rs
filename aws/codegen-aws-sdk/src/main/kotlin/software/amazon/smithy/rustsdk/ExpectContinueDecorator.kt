@@ -15,11 +15,14 @@ import software.amazon.smithy.rust.codegen.client.smithy.generators.config.Confi
 import software.amazon.smithy.rust.codegen.client.smithy.generators.config.ServiceConfig
 import software.amazon.smithy.rust.codegen.core.rustlang.CargoDependency
 import software.amazon.smithy.rust.codegen.core.rustlang.Visibility
+import software.amazon.smithy.rust.codegen.core.rustlang.rust
 import software.amazon.smithy.rust.codegen.core.rustlang.rustTemplate
 import software.amazon.smithy.rust.codegen.core.rustlang.writable
 import software.amazon.smithy.rust.codegen.core.smithy.RuntimeConfig
 import software.amazon.smithy.rust.codegen.core.smithy.RuntimeType
 import software.amazon.smithy.rust.codegen.core.smithy.RuntimeType.Companion.preludeScope
+import software.amazon.smithy.rust.codegen.core.smithy.customize.AdHocCustomization
+import software.amazon.smithy.rust.codegen.core.smithy.customize.adhocCustomization
 import software.amazon.smithy.rust.codegen.core.util.hasTrait
 import software.amazon.smithy.rust.codegen.core.util.thenSingletonListOf
 import software.amazon.smithy.rustsdk.traits.ExpectContinueCandidateTrait
@@ -42,7 +45,8 @@ internal fun RuntimeConfig.awsInlineableExpectContinue() =
  * Sends `Expect: 100-continue` on operations tagged with [ExpectContinueCandidateTrait].
  *
  * The interceptor adds the header to large or unknown-length bodies; the HTTP client holds such a
- * body until the server answers `100 Continue`, or until its wait expires.
+ * body until the server answers `100 Continue`, or until its wait expires. A `417 Expectation
+ * Failed` is retried once without the header.
  */
 class ExpectContinueDecorator : ClientCodegenDecorator {
     companion object {
@@ -67,6 +71,18 @@ class ExpectContinueDecorator : ClientCodegenDecorator {
                 ExpectContinueConfigCustomization(codegenContext)
             }
 
+    override fun extraSections(codegenContext: ClientCodegenContext): List<AdHocCustomization> =
+        usesExpectContinue(codegenContext).thenSingletonListOf {
+            adhocCustomization<SdkConfigSection.CopySdkConfigToClientConfig> { section ->
+                rust(
+                    """
+                    ${section.serviceConfigBuilder} = ${section.serviceConfigBuilder}
+                        .disable_expect_continue(${section.sdkConfig}.disable_expect_continue());
+                    """,
+                )
+            }
+        }
+
     override fun operationCustomizations(
         codegenContext: ClientCodegenContext,
         operation: OperationShape,
@@ -79,6 +95,8 @@ class ExpectContinueDecorator : ClientCodegenDecorator {
 }
 
 class ExpectContinueOperationCustomization(private val codegenContext: ClientCodegenContext) : OperationCustomization() {
+    private val expectContinue = codegenContext.runtimeConfig.awsInlineableExpectContinue()
+
     override fun section(section: OperationSection) =
         writable {
             when (section) {
@@ -86,9 +104,16 @@ class ExpectContinueOperationCustomization(private val codegenContext: ClientCod
                     section.registerPermanentInterceptor(codegenContext.runtimeConfig, this) {
                         rustTemplate(
                             "#{ExpectContinueInterceptor}::new()",
-                            "ExpectContinueInterceptor" to
-                                codegenContext.runtimeConfig.awsInlineableExpectContinue()
-                                    .resolve("ExpectContinueInterceptor"),
+                            "ExpectContinueInterceptor" to expectContinue.resolve("ExpectContinueInterceptor"),
+                        )
+                    }
+                }
+
+                is OperationSection.RetryClassifiers -> {
+                    section.registerRetryClassifier(this) {
+                        rustTemplate(
+                            "#{ExpectationFailedRetryClassifier}::new()",
+                            "ExpectationFailedRetryClassifier" to expectContinue.resolve("ExpectationFailedRetryClassifier"),
                         )
                     }
                 }
@@ -114,11 +139,12 @@ class ExpectContinueConfigCustomization(codegenContext: ClientCodegenContext) : 
                     rustTemplate(
                         """
                         /// Returns the smallest request body, in bytes, that is sent with `Expect: 100-continue`, if it was provided.
+                        /// Defaults to 1 MiB when unset.
                         pub fn expect_continue_threshold_bytes(&self) -> #{Option}<u64> {
                             self.config.load::<#{ExpectContinueThresholdBytes}>().map(|it| it.0)
                         }
 
-                        /// Returns the `disable expect continue` setting, if it was provided.
+                        /// Returns the `disable expect continue` setting, if it was provided. Defaults to `false`.
                         pub fn disable_expect_continue(&self) -> #{Option}<bool> {
                             self.config.load::<#{DisableExpectContinue}>().map(|it| it.0)
                         }

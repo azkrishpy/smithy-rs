@@ -19,7 +19,7 @@ import java.util.logging.Logger
 /**
  * Marks the S3 operations that upload a request body as candidates for `Expect: 100-continue`.
  *
- * The other SDKs scope the header to the same two operations.
+ * The Go, Java and .NET SDKs scope the header to the same two operations.
  */
 class S3ExpectContinueDecorator : ClientCodegenDecorator {
     override val name: String = "S3ExpectContinueDecorator"

@@ -7,10 +7,17 @@
 
 use crate::presigning_marker::PresigningMarker;
 use aws_smithy_runtime_api::box_error::BoxError;
-use aws_smithy_runtime_api::client::interceptors::context::BeforeTransmitInterceptorContextMut;
+use aws_smithy_runtime_api::client::interceptors::context::{
+    BeforeDeserializationInterceptorContextMut, BeforeTransmitInterceptorContextMut,
+    InterceptorContext,
+};
 use aws_smithy_runtime_api::client::interceptors::{dyn_dispatch_hint, Intercept};
+use aws_smithy_runtime_api::client::retries::classifiers::{
+    ClassifyRetry, RetryAction, RetryClassifierPriority,
+};
 use aws_smithy_runtime_api::client::runtime_components::RuntimeComponents;
 use aws_smithy_types::config_bag::{ConfigBag, Storable, StoreReplace};
+use aws_smithy_types::retry::ErrorKind;
 
 const EXPECT: &str = "expect";
 const CONTINUE: &str = "100-continue";
@@ -34,10 +41,31 @@ impl Storable for DisableExpectContinue {
     type Storer = StoreReplace<Self>;
 }
 
+/// Whether the current attempt was sent with `Expect: 100-continue`.
+#[derive(Clone, Copy, Debug)]
+struct SentExpectContinue(bool);
+
+impl Storable for SentExpectContinue {
+    type Storer = StoreReplace<Self>;
+}
+
+/// Recorded once a server answered `417 Expectation Failed`; later attempts omit the header.
+#[derive(Clone, Copy, Debug)]
+struct ExpectationFailed;
+
+impl Storable for ExpectationFailed {
+    type Storer = StoreReplace<Self>;
+}
+
+/// Marks the first `417 Expectation Failed` response for [`ExpectationFailedRetryClassifier`].
+#[derive(Clone, Copy, Debug)]
+struct RetryWithoutExpectContinue;
+
 /// Adds `Expect: 100-continue` to requests with a large or unknown-length body.
 ///
 /// A request already carrying the header, a request with an empty body, and a presigned
-/// request are left alone.
+/// request are left alone. After a `417 Expectation Failed`, the request is retried once
+/// without the header, as RFC 9110 section 10.1.1 recommends.
 #[derive(Debug, Default)]
 pub(crate) struct ExpectContinueInterceptor;
 
@@ -59,25 +87,77 @@ impl Intercept for ExpectContinueInterceptor {
         _runtime_components: &RuntimeComponents,
         cfg: &mut ConfigBag,
     ) -> Result<(), BoxError> {
-        let disabled = cfg
-            .load::<DisableExpectContinue>()
-            .is_some_and(|disable| disable.0);
-        if disabled || cfg.load::<PresigningMarker>().is_some() {
-            return Ok(());
-        }
-        let threshold = cfg
-            .load::<ExpectContinueThresholdBytes>()
-            .map_or(DEFAULT_THRESHOLD_BYTES, |threshold| threshold.0);
         let request = context.request_mut();
-        let wanted = match request.body().content_length() {
-            Some(length) => length > 0 && length >= threshold,
-            None => true,
-        };
-        if wanted && !request.headers().contains_key(EXPECT) {
-            tracing::trace!("adding `Expect: 100-continue`");
-            request.headers_mut().insert(EXPECT, CONTINUE);
+        if cfg.load::<ExpectationFailed>().is_some() {
+            request.headers_mut().remove(EXPECT);
+        } else {
+            let disabled = cfg
+                .load::<DisableExpectContinue>()
+                .is_some_and(|disable| disable.0);
+            let threshold = cfg
+                .load::<ExpectContinueThresholdBytes>()
+                .map_or(DEFAULT_THRESHOLD_BYTES, |threshold| threshold.0);
+            let wanted = match request.body().content_length() {
+                Some(length) => length > 0 && length >= threshold,
+                None => true,
+            };
+            let presigned = cfg.load::<PresigningMarker>().is_some();
+            if wanted && !disabled && !presigned && !request.headers().contains_key(EXPECT) {
+                tracing::trace!("adding `Expect: 100-continue`");
+                request.headers_mut().insert(EXPECT, CONTINUE);
+            }
+        }
+        let sent = request.headers().contains_key(EXPECT);
+        cfg.interceptor_state().store_put(SentExpectContinue(sent));
+        Ok(())
+    }
+
+    fn modify_before_deserialization(
+        &self,
+        context: &mut BeforeDeserializationInterceptorContextMut<'_>,
+        _runtime_components: &RuntimeComponents,
+        cfg: &mut ConfigBag,
+    ) -> Result<(), BoxError> {
+        let sent = cfg.load::<SentExpectContinue>().is_some_and(|sent| sent.0);
+        let first_failure = cfg.load::<ExpectationFailed>().is_none();
+        if sent && first_failure && context.response().status().as_u16() == 417 {
+            tracing::debug!("server answered `417 Expectation Failed`; retrying without `Expect`");
+            cfg.interceptor_state().store_put(ExpectationFailed);
+            context
+                .response_mut()
+                .add_extension(RetryWithoutExpectContinue);
         }
         Ok(())
+    }
+}
+
+/// Retries the first `417 Expectation Failed` answer to `Expect: 100-continue`, once.
+#[derive(Debug, Default)]
+pub(crate) struct ExpectationFailedRetryClassifier;
+
+impl ExpectationFailedRetryClassifier {
+    pub(crate) fn new() -> Self {
+        Self
+    }
+}
+
+impl ClassifyRetry for ExpectationFailedRetryClassifier {
+    fn classify_retry(&self, ctx: &InterceptorContext) -> RetryAction {
+        match ctx
+            .response()
+            .and_then(|response| response.extension::<RetryWithoutExpectContinue>())
+        {
+            Some(_) => RetryAction::retryable_error(ErrorKind::ClientError),
+            None => RetryAction::NoActionIndicated,
+        }
+    }
+
+    fn name(&self) -> &'static str {
+        "ExpectationFailed"
+    }
+
+    fn priority(&self) -> RetryClassifierPriority {
+        RetryClassifierPriority::run_after(RetryClassifierPriority::http_status_code_classifier())
     }
 }
 
@@ -195,5 +275,72 @@ mod tests {
         assert_eq!(presigned, None, "presigned");
         let kept = expect_after(large(), Some("custom"), |_| {});
         assert_eq!(kept.as_deref(), Some("custom"), "existing header kept");
+    }
+
+    /// Runs one attempt: transmit a `size`-byte request, receive `status`, classify it.
+    /// Returns the `Expect` header that was sent and the retry verdict.
+    fn attempt(cfg: &mut ConfigBag, size: usize, status: u16) -> (Option<String>, RetryAction) {
+        use aws_smithy_runtime_api::client::orchestrator::HttpResponse;
+        let runtime_components = RuntimeComponentsBuilder::for_tests().build().unwrap();
+        let interceptor = ExpectContinueInterceptor::new();
+        let mut ctx = InterceptorContext::new(Input::doesnt_matter());
+        ctx.enter_serialization_phase();
+        let _ = ctx.take_input();
+        ctx.set_request(HttpRequest::new(sized(size)));
+        ctx.enter_before_transmit_phase();
+        interceptor
+            .modify_before_transmit(&mut (&mut ctx).into(), &runtime_components, cfg)
+            .unwrap();
+        let sent = ctx
+            .request()
+            .unwrap()
+            .headers()
+            .get(EXPECT)
+            .map(str::to_owned);
+        ctx.enter_transmit_phase();
+        let _ = ctx.take_request();
+        ctx.set_response(HttpResponse::new(
+            status.try_into().unwrap(),
+            SdkBody::empty(),
+        ));
+        ctx.enter_before_deserialization_phase();
+        interceptor
+            .modify_before_deserialization(&mut (&mut ctx).into(), &runtime_components, cfg)
+            .unwrap();
+        (
+            sent,
+            ExpectationFailedRetryClassifier::new().classify_retry(&ctx),
+        )
+    }
+
+    #[test]
+    fn expectation_failed_is_retried_once_without_the_header() {
+        let retry = RetryAction::retryable_error(ErrorKind::ClientError);
+        let sent = Some(CONTINUE.to_owned());
+
+        let mut cfg = ConfigBag::base();
+        assert_eq!(
+            attempt(&mut cfg, 2 * MIB, 417),
+            (sent.clone(), retry),
+            "first 417"
+        );
+        assert_eq!(
+            attempt(&mut cfg, 2 * MIB, 417),
+            (None, RetryAction::NoActionIndicated),
+            "retry omits the header and a second 417 is not retried"
+        );
+
+        let mut cfg = ConfigBag::base();
+        assert_eq!(
+            attempt(&mut cfg, 10, 417),
+            (None, RetryAction::NoActionIndicated),
+            "417 to a request without the header"
+        );
+        let mut cfg = ConfigBag::base();
+        assert_eq!(
+            attempt(&mut cfg, 2 * MIB, 403),
+            (sent, RetryAction::NoActionIndicated),
+            "other errors"
+        );
     }
 }

@@ -61,6 +61,9 @@ pub mod endpoint_url;
 /// Default "disable clock skew correction" provider chain
 pub mod disable_clock_skew_correction;
 
+/// Default "disable expect continue" provider chain
+pub mod disable_expect_continue;
+
 /// Default "disable request compression" provider chain
 pub mod disable_request_compression;
 
