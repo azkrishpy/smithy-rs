@@ -4,6 +4,6 @@ authors: ["azkrishpy"]
 references: []
 breaking: false
 new_feature: false
-bug_fix: true
+bug_fix: false
 ---
-`aws-sigv4` no longer signs the `Expect` header by default. Proxies and servers answer or remove it, which made the signature fail to match.
+`aws-sigv4` no longer signs an `Expect` header by default, matching the other AWS SDKs. Proxies and some servers answer or remove the header, so a signed `Expect` can fail signature validation.
