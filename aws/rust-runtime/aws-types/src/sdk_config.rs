@@ -1259,3 +1259,19 @@ impl SdkConfig {
         }
     }
 }
+
+#[cfg(test)]
+mod test {
+    use super::SdkConfig;
+
+    #[test]
+    fn disable_expect_continue_survives_build_and_into_builder() {
+        assert_eq!(None, SdkConfig::builder().build().disable_expect_continue());
+        let config = SdkConfig::builder().disable_expect_continue(true).build();
+        assert_eq!(Some(true), config.disable_expect_continue());
+        assert_eq!(
+            Some(true),
+            config.into_builder().build().disable_expect_continue()
+        );
+    }
+}
