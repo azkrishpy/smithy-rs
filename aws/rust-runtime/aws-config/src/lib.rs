@@ -253,7 +253,8 @@ mod loader {
 
     use crate::default_provider::{
         account_id_endpoint_mode, app_name, auth_scheme_preference, checksums, credentials,
-        disable_clock_skew_correction, disable_request_compression, endpoint_url,
+        disable_clock_skew_correction, disable_expect_continue, disable_request_compression,
+        endpoint_url,
         ignore_configured_endpoint_urls as ignore_ep, region, request_min_compression_size_bytes,
         retry_config, sigv4a_signing_region_set, timeout_config, use_dual_stack, use_fips,
     };
@@ -304,6 +305,7 @@ mod loader {
         time_source: Option<SharedTimeSource>,
         disable_request_compression: Option<bool>,
         disable_clock_skew_correction: Option<bool>,
+        disable_expect_continue: Option<bool>,
         request_min_compression_size_bytes: Option<u32>,
         stalled_stream_protection_config: Option<StalledStreamProtectionConfig>,
         env: Option<Env>,
@@ -783,6 +785,12 @@ mod loader {
             self
         }
 
+        #[doc = docs_for!(disable_expect_continue)]
+        pub fn disable_expect_continue(mut self, disable_expect_continue: bool) -> Self {
+            self.disable_expect_continue = Some(disable_expect_continue);
+            self
+        }
+
         #[doc = docs_for!(request_min_compression_size_bytes)]
         pub fn request_min_compression_size_bytes(mut self, size: u32) -> Self {
             self.request_min_compression_size_bytes = Some(size);
@@ -939,6 +947,12 @@ mod loader {
                 self.disable_clock_skew_correction
             } else {
                 disable_clock_skew_correction::disable_clock_skew_correction_provider(&conf).await
+            };
+
+            let disable_expect_continue = if self.disable_expect_continue.is_some() {
+                self.disable_expect_continue
+            } else {
+                disable_expect_continue::disable_expect_continue_provider(&conf).await
             };
 
             let request_min_compression_size_bytes =
@@ -1121,6 +1135,7 @@ mod loader {
             builder.set_use_dual_stack(use_dual_stack);
             builder.set_disable_request_compression(disable_request_compression);
             builder.set_disable_clock_skew_correction(disable_clock_skew_correction);
+            builder.set_disable_expect_continue(disable_expect_continue);
             builder.set_request_min_compression_size_bytes(request_min_compression_size_bytes);
             builder.set_stalled_stream_protection(self.stalled_stream_protection_config);
             builder.set_account_id_endpoint_mode(account_id_endpoint_mode);
@@ -1331,6 +1346,19 @@ mod loader {
 
             let conf = base_conf().load().await;
             assert_eq!(None, conf.disable_request_compression());
+        }
+
+        #[tokio::test]
+        async fn load_disable_expect_continue() {
+            let conf = base_conf().disable_expect_continue(true).load().await;
+            assert_eq!(Some(true), conf.disable_expect_continue());
+
+            let env = Env::from_slice(&[("AWS_DISABLE_EXPECT_CONTINUE", "true")]);
+            let conf = base_conf().env(env).load().await;
+            assert_eq!(Some(true), conf.disable_expect_continue());
+
+            let conf = base_conf().load().await;
+            assert_eq!(None, conf.disable_expect_continue());
         }
 
         #[tokio::test]
