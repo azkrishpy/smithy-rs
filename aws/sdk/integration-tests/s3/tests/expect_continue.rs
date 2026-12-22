@@ -74,6 +74,33 @@ async fn threshold_compares_the_payload_not_the_aws_chunked_body() {
     );
 }
 
+/// The header is added after signing, so proxies that strip it cannot break the signature.
+#[tokio::test]
+async fn header_is_not_signed() {
+    let (http_client, request) = capture_request(None);
+    let config = Config::builder()
+        .with_test_defaults()
+        .http_client(http_client)
+        .region(Region::new("us-east-1"))
+        .build();
+    let _ = Client::from_conf(config)
+        .put_object()
+        .bucket("test-bucket")
+        .key("key")
+        .body(ByteStream::from(vec![0u8; 2 * MIB]))
+        .send()
+        .await;
+    let request = request.expect_request();
+    assert_eq!(expect_of(&request).as_deref(), Some("100-continue"));
+    let authorization = request.headers().get("authorization").unwrap();
+    let signed = authorization
+        .split("SignedHeaders=")
+        .nth(1)
+        .and_then(|rest| rest.split(',').next())
+        .unwrap();
+    assert!(!signed.split(';').any(|name| name == "expect"), "{signed}");
+}
+
 fn expect_of(request: &HttpRequest) -> Option<String> {
     request.headers().get("expect").map(str::to_owned)
 }
