@@ -63,14 +63,14 @@ async fn put_object_headers(size: usize) -> (Option<String>, Option<String>) {
 async fn threshold_compares_the_payload_not_the_aws_chunked_body() {
     let chunked = Some("aws-chunked".to_owned());
     assert_eq!(
-        put_object_headers(MIB - 1).await,
+        put_object_headers(2 * MIB - 1).await,
         (None, chunked.clone()),
-        "one byte below 1 MiB"
+        "one byte below 2 MiB"
     );
     assert_eq!(
-        put_object_headers(MIB).await,
+        put_object_headers(2 * MIB).await,
         (Some("100-continue".to_owned()), chunked),
-        "exactly 1 MiB"
+        "exactly 2 MiB"
     );
 }
 
