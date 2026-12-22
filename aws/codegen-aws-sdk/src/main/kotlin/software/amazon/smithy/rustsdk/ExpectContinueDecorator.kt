@@ -139,7 +139,7 @@ class ExpectContinueConfigCustomization(codegenContext: ClientCodegenContext) : 
                     rustTemplate(
                         """
                         /// Returns the smallest request body, in bytes, that is sent with `Expect: 100-continue`, if it was provided.
-                        /// Defaults to 1 MiB when unset.
+                        /// Defaults to 2 MiB when unset.
                         pub fn expect_continue_threshold_bytes(&self) -> #{Option}<u64> {
                             self.config.load::<#{ExpectContinueThresholdBytes}>().map(|it| it.0)
                         }
@@ -160,7 +160,7 @@ class ExpectContinueConfigCustomization(codegenContext: ClientCodegenContext) : 
                         ///
                         /// Uploads of this size or larger, and uploads of unknown length, hold the request body until the
                         /// server answers `100 Continue`, so that a request the server rejects does not send its body.
-                        /// How long to wait for the `100 Continue` is configured on the HTTP client. Defaults to 1 MiB.
+                        /// How long to wait for the `100 Continue` is configured on the HTTP client. Defaults to 2 MiB.
                         pub fn expect_continue_threshold_bytes(mut self, expect_continue_threshold_bytes: impl #{Into}<#{Option}<u64>>) -> Self {
                             self.set_expect_continue_threshold_bytes(expect_continue_threshold_bytes.into());
                             self

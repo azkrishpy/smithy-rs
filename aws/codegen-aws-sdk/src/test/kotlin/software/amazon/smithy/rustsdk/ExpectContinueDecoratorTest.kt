@@ -166,8 +166,8 @@ class ExpectContinueDecoratorTest {
                     ##[#{tokio}::test]
                     async fn header_follows_operation_size_and_settings() {
                         let sent = Some("100-continue".to_owned());
-                        assert_eq!(expect_header(|c| c, true, MIB).await, sent, "default threshold met");
-                        assert_eq!(expect_header(|c| c, true, MIB - 1).await, None, "below default threshold");
+                        assert_eq!(expect_header(|c| c, true, 2 * MIB).await, sent, "default threshold met");
+                        assert_eq!(expect_header(|c| c, true, 2 * MIB - 1).await, None, "below default threshold");
                         assert_eq!(expect_header(|c| c, false, 2 * MIB).await, None, "operation not tagged");
                         assert_eq!(
                             expect_header(|c| c.expect_continue_threshold_bytes(10), true, 10).await,

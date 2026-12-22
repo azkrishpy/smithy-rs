@@ -23,7 +23,7 @@ const EXPECT: &str = "expect";
 const CONTINUE: &str = "100-continue";
 
 /// Smallest request body, in bytes, that gets the header when no threshold is configured.
-pub(crate) const DEFAULT_THRESHOLD_BYTES: u64 = 1024 * 1024;
+pub(crate) const DEFAULT_THRESHOLD_BYTES: u64 = 2 * 1024 * 1024;
 
 /// Smallest request body, in bytes, that gets `Expect: 100-continue`.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -249,9 +249,9 @@ mod tests {
     fn header_follows_body_length_and_threshold() {
         let sent = Some(CONTINUE.to_owned());
         let cases: Vec<(&str, SdkBody, Option<u64>, Option<String>)> = vec![
-            ("below default", sized(MIB - 1), None, None),
-            ("at default", sized(MIB), None, sent.clone()),
-            ("above default", sized(MIB + 1), None, sent.clone()),
+            ("below default", sized(2 * MIB - 1), None, None),
+            ("at default", sized(2 * MIB), None, sent.clone()),
+            ("above default", sized(2 * MIB + 1), None, sent.clone()),
             ("unknown length", unknown_length(), None, sent.clone()),
             (
                 "unknown length over any threshold",
@@ -265,8 +265,8 @@ mod tests {
             ("custom threshold unmet", sized(9), Some(10), None),
         ];
         for (name, length, expected) in [
-            ("stream with length below default", MIB - 1, None),
-            ("stream with length at default", MIB, sent.clone()),
+            ("stream with length below default", 2 * MIB - 1, None),
+            ("stream with length at default", 2 * MIB, sent.clone()),
             ("stream with zero length", 0, None),
         ] {
             let mut request = HttpRequest::new(unknown_length());
