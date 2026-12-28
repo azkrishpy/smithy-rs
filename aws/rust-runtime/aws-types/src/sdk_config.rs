@@ -65,6 +65,11 @@ This only needs to be required for creating deterministic tests or platforms whe
 **Only some services support request compression.** For services
 that don't support request compression, this setting does nothing.
 " };
+        (disable_expect_continue) => {
+"When `true`, disable `Expect: 100-continue` on uploads. Defaults to `false`.
+
+**Only some services send the header.** For services that don't, this setting does nothing.
+" };
         (disable_clock_skew_correction) => {
 "When `true`, disable clock skew correction. Defaults to `false`.
 
@@ -138,6 +143,7 @@ pub struct SdkConfig {
     config_origins: HashMap<&'static str, Origin>,
     disable_request_compression: Option<bool>,
     disable_clock_skew_correction: Option<bool>,
+    disable_expect_continue: Option<bool>,
     request_min_compression_size_bytes: Option<u32>,
     request_checksum_calculation: Option<RequestChecksumCalculation>,
     response_checksum_validation: Option<ResponseChecksumValidation>,
@@ -174,6 +180,7 @@ pub struct Builder {
     config_origins: HashMap<&'static str, Origin>,
     disable_request_compression: Option<bool>,
     disable_clock_skew_correction: Option<bool>,
+    disable_expect_continue: Option<bool>,
     request_min_compression_size_bytes: Option<u32>,
     request_checksum_calculation: Option<RequestChecksumCalculation>,
     response_checksum_validation: Option<ResponseChecksumValidation>,
@@ -839,6 +846,21 @@ impl Builder {
         self
     }
 
+    #[doc = docs_for!(disable_expect_continue)]
+    pub fn disable_expect_continue(mut self, disable_expect_continue: bool) -> Self {
+        self.set_disable_expect_continue(Some(disable_expect_continue));
+        self
+    }
+
+    #[doc = docs_for!(disable_expect_continue)]
+    pub fn set_disable_expect_continue(
+        &mut self,
+        disable_expect_continue: Option<bool>,
+    ) -> &mut Self {
+        self.disable_expect_continue = disable_expect_continue;
+        self
+    }
+
     #[doc = docs_for!(request_min_compression_size_bytes)]
     pub fn request_min_compression_size_bytes(
         mut self,
@@ -962,6 +984,7 @@ impl Builder {
             config_origins: self.config_origins,
             disable_request_compression: self.disable_request_compression,
             disable_clock_skew_correction: self.disable_clock_skew_correction,
+            disable_expect_continue: self.disable_expect_continue,
             request_min_compression_size_bytes: self.request_min_compression_size_bytes,
             request_checksum_calculation: self.request_checksum_calculation,
             response_checksum_validation: self.response_checksum_validation,
@@ -1142,6 +1165,11 @@ impl SdkConfig {
         self.disable_clock_skew_correction
     }
 
+    /// When true, `Expect: 100-continue` is not sent.
+    pub fn disable_expect_continue(&self) -> Option<bool> {
+        self.disable_expect_continue
+    }
+
     /// Configured checksum request behavior.
     pub fn request_checksum_calculation(&self) -> Option<RequestChecksumCalculation> {
         self.request_checksum_calculation
@@ -1223,10 +1251,27 @@ impl SdkConfig {
             config_origins: self.config_origins,
             disable_request_compression: self.disable_request_compression,
             disable_clock_skew_correction: self.disable_clock_skew_correction,
+            disable_expect_continue: self.disable_expect_continue,
             request_min_compression_size_bytes: self.request_min_compression_size_bytes,
             request_checksum_calculation: self.request_checksum_calculation,
             response_checksum_validation: self.response_checksum_validation,
             protocol: self.protocol,
         }
+    }
+}
+
+#[cfg(test)]
+mod test {
+    use super::SdkConfig;
+
+    #[test]
+    fn disable_expect_continue_survives_build_and_into_builder() {
+        assert_eq!(None, SdkConfig::builder().build().disable_expect_continue());
+        let config = SdkConfig::builder().disable_expect_continue(true).build();
+        assert_eq!(Some(true), config.disable_expect_continue());
+        assert_eq!(
+            Some(true),
+            config.into_builder().build().disable_expect_continue()
+        );
     }
 }
